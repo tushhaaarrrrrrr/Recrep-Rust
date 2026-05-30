@@ -1,0 +1,6 @@
+/target
+/.env
+/.DS_Store
+**/*.rs.bk
+logs/
+/.repl_history

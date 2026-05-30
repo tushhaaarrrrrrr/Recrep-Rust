@@ -1,0 +1,87 @@
+version: "3.9"
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: recrep
+      POSTGRES_PASSWORD: recrep_dev
+      POSTGRES_DB: recrep
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recrep"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+        until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 1; done;
+        mc mb --ignore-existing local/recrep-uploads;
+        mc anonymous set public local/recrep-uploads;
+      "
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    restart: unless-stopped
+    command: http minio:9000 --log=stdout
+    environment:
+      NGROK_AUTHTOKEN: 2dzcTL2hcu44GiRQCUOMgeHrCpj_3JCfrjzYNvN6wAv5bKKmN
+    ports:
+      - "4040:4040"
+    depends_on:
+      - minio
+
+  ngrok-watcher:
+    image: alpine:3.19
+    restart: unless-stopped
+    depends_on:
+      - ngrok
+      - bot
+    volumes:
+      - ./ngrok-watcher.sh:/watcher.sh:ro
+      - ./.env:/env/.env
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: >
+      /bin/sh -c "apk add --no-cache docker-cli && sh /watcher.sh"
+    environment:
+      BOT_CONTAINER: recreprust-bot-1
+
+  bot:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://recrep:recrep_dev@postgres:5432/recrep
+      S3_ENDPOINT: http://minio:9000
+    volumes:
+      - ./logs:/app/logs
+
+volumes:
+  pg_data:
+  minio_data:
